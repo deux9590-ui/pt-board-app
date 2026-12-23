@@ -278,7 +278,7 @@
     /* Sub Tabs */
     .sub-tabs {
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
+      grid-template-columns: repeat(6, minmax(0, 1fr));
       gap: 4px;
       background: var(--bg-input);
       padding: 5px;
@@ -292,9 +292,9 @@
       border: none;
       color: var(--text-muted);
       font-family: inherit;
-      font-size: clamp(10.5px, 3vw, 13px);
+      font-size: clamp(10px, 2.7vw, 13px);
       font-weight: 700;
-      padding: 6px 2px;
+      padding: 6px 1px;
       min-height: 44px;
       min-width: 0;
       border-radius: 9px;
@@ -1320,6 +1320,65 @@
     .photo-card.dirty .btn-photo-save { background: var(--accent); color: #091316; border-color: var(--accent); }
     .btn-ghost-danger.photo-del { min-height: 44px; padding: 8px 14px; font-size: 13px; }
 
+    /* ===== 운동 영상 기록 (v2: IndexedDB 'videos' 스토어) ===== */
+    .video-form {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      margin-bottom: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      min-width: 0;
+    }
+    .video-file-input { padding: 8px; font-size: 13px; background: var(--bg-card); }
+    .video-form-actions { display: flex; justify-content: flex-end; }
+    .video-compare-toggle {
+      min-height: 44px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--accent-dim);
+      color: var(--accent);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .video-compare-toggle:active { transform: scale(0.97); }
+    .video-compare-toggle.active { background: var(--accent); color: #091316; }
+    .video-list { display: flex; flex-direction: column; gap: 10px; }
+    .video-player-wrap { background: #000; border-radius: 10px; overflow: hidden; }
+    .video-player {
+      display: block;
+      width: 100%;
+      max-height: 440px;
+      background: #000;
+      border-radius: 10px;
+    }
+    .video-cmp-block { background: var(--bg-input); }
+    .video-cmp-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 10px;
+    }
+    @media (min-width: 640px) {
+      .video-cmp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .video-cmp-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
     /* Photo Viewer */
     #photoViewer { padding: 0; background: rgba(0, 0, 0, 0.94); align-items: stretch; }
     .viewer-inner {
@@ -1526,9 +1585,17 @@
       padding: 0 2px;
       cursor: pointer;
     }
+    .data-note {
+      flex-basis: 100%;
+      text-align: right;
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.4;
+    }
     @media (max-width: 620px) {
       .header { flex-wrap: wrap; }
       .header-actions { width: 100%; justify-content: flex-start; }
+      .data-note { text-align: left; }
     }
   </style>
 </head>
@@ -1543,6 +1610,7 @@
         <button type="button" class="data-btn" id="dataImportBtn" title="백업한 회원 데이터(JSON) 불러오기">데이터 가져오기</button>
         <button type="button" class="data-btn" id="dataBackupBtn" title="지금 저장된 데이터를 JSON 파일로 내려받기">데이터 백업</button>
         <button class="btn-primary" id="openAddBtn">+ 회원 추가</button>
+        <span class="data-note">영상은 기기 내 별도 저장</span>
       </div>
     </header>
 
@@ -1677,8 +1745,9 @@
        회원 개인정보와 백업 JSON을 전혀 내장하지 않았다. 저장값은 이 브라우저의 IndexedDB에만 있고,
        서버로 전송되지 않는다. 데이터는 상단 "데이터 가져오기"(pt-board-data-YYYY-MM-DD.json)로 불러오고
        "데이터 백업"으로 내려받는다.
-       [pt-board-idb-bootstrap] IndexedDB('pt_board_standalone_db' > 'kv') ↔ 동기 메모리 Map 브리지(window.__ptIdbStorage)
-       [pt-board-data-io] 데이터 가져오기/백업 핸들러(window.__ptBoardDataIO)
+       [pt-board-idb-bootstrap] IndexedDB('pt_board_standalone_db' v2 > 'kv' · 'videos') ↔ 동기 메모리 Map 브리지(window.__ptIdbStorage),
+       회원별 운동 영상 Blob 저장 API(window.__ptVideoStorage: addVideo · listVideos · deleteVideo)
+       [pt-board-data-io] 데이터 가져오기/백업 핸들러(window.__ptBoardDataIO) — 'kv' 스토어(회원·손글씨·사진)만 다룬다
        [pt-board-main] 원래 보드 스크립트. localStorage를 __ptIdbStorage로 섀도잉하고,
        부팅(__ptBoardReadyPromise)이 끝난 뒤에 초기화·렌더를 실행한다. -->
   <script id="pt-board-idb-bootstrap">
@@ -1704,8 +1773,9 @@
   'use strict';
 
   var DB_NAME = 'pt_board_standalone_db';
-  var DB_VERSION = 1;
+  var DB_VERSION = 2;                    // v1: 'kv' → v2: 'videos' 추가 (기존 'kv'는 그대로 유지)
   var STORE_NAME = 'kv';
+  var VIDEO_STORE = 'videos';
   var TOMB_PREFIX = '__pt_deleted__:';   // 예전 내장 백업 버전이 남긴 삭제 표식(데이터가 아니므로 무시)
 
   var mem = new Map();
@@ -1826,6 +1896,13 @@
           if (d && d.objectStoreNames && typeof d.objectStoreNames.contains === 'function' && !d.objectStoreNames.contains(STORE_NAME)) {
             d.createObjectStore(STORE_NAME);
           }
+          // v2: 회원별 운동 영상 전용 스토어(keyPath 'id', index 'memberId'). 'kv' 스토어의 기존 값은 건드리지 않는다.
+          if (d && d.objectStoreNames && typeof d.objectStoreNames.contains === 'function' && !d.objectStoreNames.contains(VIDEO_STORE)) {
+            var videoStore = d.createObjectStore(VIDEO_STORE, { keyPath: 'id' });
+            if (videoStore && typeof videoStore.createIndex === 'function') {
+              videoStore.createIndex('memberId', 'memberId', { unique: false });
+            }
+          }
         } catch (e) { warn('[PT 보드] IndexedDB 저장소 생성 오류', e); }
       };
       req.onsuccess = function () {
@@ -1870,6 +1947,116 @@
       } catch (e) { warn('[PT 보드] IndexedDB 읽기 실패', e); finish(); }
     });
   }
+
+  // ── 2-B. 운동 영상 저장소 (v2에서 추가된 'videos' 스토어) ──────────────
+  // 회원별 운동 영상 Blob을 이 기기의 IndexedDB에만 저장한다. 'kv'(회원·손글씨·사진)와
+  // 분리돼 있어 "데이터 가져오기"/"데이터 백업" JSON에는 포함되지 않는다.
+  //   addVideo({ memberId, label, date, note, file }) → Promise<record>
+  //   listVideos(memberId) → Promise<record[]>  (날짜·추가순 오름차순)
+  //   deleteVideo(id) → Promise<true|false>
+  function newVideoId() {
+    return 'vid_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+  }
+
+  function videoTx(mode) {
+    if (dbDead || !db) return null;
+    try { return db.transaction(VIDEO_STORE, mode); }
+    catch (e) { warn('[PT 보드] 영상 저장소를 열 수 없습니다.', e); return null; }
+  }
+
+  function sortVideos(list) {
+    return (list || []).map(function (v, i) { return { v: v, i: i }; }).sort(function (a, b) {
+      var da = String((a.v && a.v.date) || '');
+      var dbb = String((b.v && b.v.date) || '');
+      if (da !== dbb) return da < dbb ? -1 : 1;
+      var ca = Number((a.v && a.v.createdAt) || 0);
+      var cb = Number((b.v && b.v.createdAt) || 0);
+      if (ca !== cb) return ca - cb;
+      return a.i - b.i;
+    }).map(function (x) { return x.v; });
+  }
+
+  function addVideo(input) {
+    return new Promise(function (resolve, reject) {
+      if (!input || typeof input !== 'object') { reject(new Error('addVideo: { memberId, file } 가 필요합니다.')); return; }
+      var memberId = input.memberId === null || input.memberId === undefined ? '' : String(input.memberId);
+      var file = input.file;
+      if (!memberId) { reject(new Error('addVideo: memberId가 필요합니다.')); return; }
+      if (!file) { reject(new Error('addVideo: 영상 file이 필요합니다.')); return; }
+      var tx = videoTx('readwrite');
+      if (!tx) { reject(new Error('IndexedDB를 사용할 수 없어 영상을 저장하지 못했습니다.')); return; }
+      var record = {
+        id: newVideoId(),
+        memberId: memberId,
+        label: input.label ? String(input.label) : '동작 체크',
+        date: input.date ? String(input.date) : '',
+        note: input.note ? String(input.note) : '',
+        name: file.name ? String(file.name) : '',
+        type: file.type ? String(file.type) : '',
+        size: typeof file.size === 'number' ? file.size : 0,
+        createdAt: Date.now(),
+        blob: file
+      };
+      try {
+        tx.oncomplete = function () { resolve(record); };
+        tx.onerror = function (e) { reject((e && e.target && e.target.error) || new Error('영상 저장 오류')); };
+        tx.onabort = function (e) { reject((e && e.target && e.target.error) || new Error('영상 저장 중단')); };
+        tx.objectStore(VIDEO_STORE).put(record);
+      } catch (e) { reject(e); }
+    });
+  }
+
+  function listVideos(memberId) {
+    return new Promise(function (resolve, reject) {
+      var mid = memberId === null || memberId === undefined ? '' : String(memberId);
+      var tx = videoTx('readonly');
+      if (!tx) { resolve([]); return; }
+      try {
+        var store = tx.objectStore(VIDEO_STORE);
+        var index = store.index ? store.index('memberId') : null;
+        if (index && typeof index.getAll === 'function') {
+          var req = index.getAll(mid);
+          req.onsuccess = function () { resolve(sortVideos(req.result || [])); };
+          req.onerror = function (e) { reject((e && e.target && e.target.error) || new Error('영상 목록 오류')); };
+          return;
+        }
+        var all = [];
+        var creq = store.openCursor();
+        creq.onsuccess = function () {
+          var cursor = creq.result;
+          if (!cursor) { resolve(sortVideos(all)); return; }
+          if (cursor.value && String(cursor.value.memberId) === mid) all.push(cursor.value);
+          cursor['continue']();
+        };
+        creq.onerror = function (e) { reject((e && e.target && e.target.error) || new Error('영상 목록 오류')); };
+      } catch (e) { reject(e); }
+    });
+  }
+
+  function deleteVideo(id) {
+    return new Promise(function (resolve, reject) {
+      var vid = id === null || id === undefined ? '' : String(id);
+      if (!vid) { resolve(false); return; }
+      var tx = videoTx('readwrite');
+      if (!tx) { reject(new Error('IndexedDB를 사용할 수 없어 영상을 삭제하지 못했습니다.')); return; }
+      try {
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function (e) { reject((e && e.target && e.target.error) || new Error('영상 삭제 오류')); };
+        tx.onabort = function (e) { reject((e && e.target && e.target.error) || new Error('영상 삭제 중단')); };
+        tx.objectStore(VIDEO_STORE)['delete'](vid);
+      } catch (e) { reject(e); }
+    });
+  }
+
+  window.__ptVideoStorage = {
+    addVideo: addVideo,
+    listVideos: listVideos,
+    deleteVideo: deleteVideo,
+    storeName: VIDEO_STORE,
+    dbName: DB_NAME,
+    dbVersion: DB_VERSION,
+    isAvailable: function () { return !dbDead && !!db; }
+  };
 
   // ── 3. 부팅 완료 → 메인 보드 스크립트가 기다리는 Promise ──────────────
   window.__ptBoardReadyPromise = openDb()
@@ -2590,6 +2777,390 @@
       viewer.classList.add('open');
     }
 
+    // ===== 운동 영상 기록 (IndexedDB 'videos' 스토어 · window.__ptVideoStorage) =====
+    // 영상 Blob은 'kv'(회원·손글씨·사진)와 분리된 스토어에 기기 내로만 저장된다.
+    // → 데이터 가져오기/백업 JSON에는 포함되지 않는다.
+    const VIDEO_LABELS = ['Before', 'After', '동작 체크'];
+
+    let videoCache = {};              // memberId -> Array<record> (blob 포함)
+    let videoLoaded = {};             // memberId -> true (IndexedDB에서 한 번 읽어옴)
+    let videoUrls = new Map();        // videoId -> objectURL (render 중 재사용)
+    let videoUrlMembers = new Map();  // videoId -> memberId
+    let videoStatus = null;           // { text, error }
+    let videoConfirmDelId = null;
+    let videoBusy = false;
+    let pendingVideoFile = null;      // 파일 input은 재렌더 시 비워지므로 선택 파일을 따로 보관
+    let videoDraft = { label: 'Before', date: '', note: '' };
+    let videoCompare = { memberId: null, on: false, leftId: null, rightId: null };
+
+    function videoLabelClass(label) {
+      return label === 'Before' ? 'before' : label === 'After' ? 'after' : 'progress';
+    }
+    function fmtVideoSize(n) {
+      const bytes = Number(n) || 0;
+      if (bytes <= 0) return '';
+      if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + 'KB';
+      return (bytes / (1024 * 1024)).toFixed(1) + 'MB';
+    }
+    function sortVideosByDate(videos) {
+      return videos.map((v, i) => ({ v, i })).sort((a, b) => {
+        const da = a.v.date || '', db = b.v.date || '';
+        if (da !== db) return da < db ? -1 : 1;
+        const ca = Number(a.v.createdAt) || 0, cb = Number(b.v.createdAt) || 0;
+        if (ca !== cb) return ca - cb;
+        return a.i - b.i;
+      }).map(x => x.v);
+    }
+    function getVideoCompare(memberId) {
+      if (!videoCompare || videoCompare.memberId !== memberId) {
+        videoCompare = { memberId, on: false, leftId: null, rightId: null };
+      }
+      return videoCompare;
+    }
+    function resolveVideoComparePair(memberId, videos) {
+      if (videos.length < 2) return null;
+      const view = getVideoCompare(memberId);
+      const sorted = sortVideosByDate(videos);
+      let left = videos.find(v => v.id === view.leftId) || sorted[0];
+      let right = videos.find(v => v.id === view.rightId) || sorted[sorted.length - 1];
+      if (left.id === right.id) {
+        const idx = sorted.findIndex(v => v.id === left.id);
+        right = sorted[idx <= 0 ? sorted.length - 1 : idx - 1];
+      }
+      view.leftId = left.id;
+      view.rightId = right.id;
+      return { left, right };
+    }
+    function videoOptionLabel(v) {
+      return `${fmtPhotoDate(v.date)} · ${v.label}${v.note ? ' · ' + truncateText(v.note, 14) : ''}`;
+    }
+    function videoUrlFor(v) {
+      if (!v || !v.id) return '';
+      const existing = videoUrls.get(v.id);
+      if (existing) return existing;
+      if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return '';
+      try {
+        const url = URL.createObjectURL(v.blob);
+        videoUrls.set(v.id, url);
+        videoUrlMembers.set(v.id, v.memberId);
+        return url;
+      } catch { return ''; }
+    }
+    function revokeVideoUrl(id) {
+      const url = videoUrls.get(id);
+      if (url) {
+        try { URL.revokeObjectURL(url); } catch {}
+        videoUrls.delete(id);
+      }
+      videoUrlMembers.delete(id);
+    }
+    function pruneVideoUrls(memberId, keepIds) {
+      const stale = [];
+      videoUrlMembers.forEach((mid, id) => { if (mid === memberId && !keepIds.has(id)) stale.push(id); });
+      stale.forEach(revokeVideoUrl);
+    }
+
+    async function loadVideos(memberId) {
+      const api = window.__ptVideoStorage;
+      try {
+        const list = api && typeof api.listVideos === 'function' ? await api.listVideos(memberId) : [];
+        const arr = Array.isArray(list) ? list : [];
+        videoCache[memberId] = arr;
+        videoLoaded[memberId] = true;
+        pruneVideoUrls(memberId, new Set(arr.map(v => v.id)));
+        return arr;
+      } catch (e) {
+        videoCache[memberId] = videoCache[memberId] || [];
+        videoLoaded[memberId] = true;
+        videoStatus = { text: '저장된 영상을 불러오지 못했어요. 페이지를 새로고침한 뒤 다시 시도해 주세요.', error: true };
+        return videoCache[memberId];
+      }
+    }
+
+    async function ensureVideosLoaded(memberId) {
+      if (!memberId || videoLoaded[memberId]) return;
+      await loadVideos(memberId);
+      if (selectedId === memberId && activeTab === 'videos') {
+        const cur = getMember(memberId);
+        if (cur) renderDetail(cur);
+      }
+    }
+
+    async function handleVideoAdd(member) {
+      if (videoBusy) return;
+      const fileInput = document.getElementById('videoFileInput');
+      const file = pendingVideoFile || (fileInput && fileInput.files && fileInput.files[0]) || null;
+      if (!file) {
+        videoStatus = { text: '추가할 영상 파일을 먼저 선택해 주세요.', error: true };
+        renderDetail(member);
+        return;
+      }
+      const api = window.__ptVideoStorage;
+      if (!api || typeof api.addVideo !== 'function') {
+        videoStatus = { text: '이 브라우저에서는 영상 저장을 사용할 수 없어요.', error: true };
+        renderDetail(member);
+        return;
+      }
+      videoBusy = true;
+      videoStatus = { text: '영상 저장 중…', error: false };
+      renderDetail(member);
+      try {
+        await api.addVideo({
+          memberId: member.id,
+          label: videoDraft.label || 'Before',
+          date: videoDraft.date || todayStr(),
+          note: (videoDraft.note || '').trim(),
+          file
+        });
+        pendingVideoFile = null;
+        videoConfirmDelId = null;
+        videoDraft = { label: 'Before', date: todayStr(), note: '' };
+        videoBusy = false;
+        await loadVideos(member.id);
+        videoStatus = { text: '영상 1개를 추가했어요. (이 기기에만 저장)', error: false };
+      } catch (e) {
+        videoBusy = false;
+        videoStatus = { text: '영상을 저장하지 못했어요. 기기 저장 공간을 확인한 뒤 다시 시도해 주세요.', error: true };
+      }
+      if (selectedId === member.id && activeTab === 'videos') {
+        const cur = getMember(member.id);
+        if (cur) renderDetail(cur); else render();
+      } else {
+        render();
+      }
+    }
+
+    async function handleVideoDelete(member, videoId) {
+      if (videoBusy) return;
+      const api = window.__ptVideoStorage;
+      if (!api || typeof api.deleteVideo !== 'function') return;
+      videoBusy = true;
+      try {
+        await api.deleteVideo(videoId);
+        videoBusy = false;
+        revokeVideoUrl(videoId);
+        videoConfirmDelId = null;
+        const view = getVideoCompare(member.id);
+        if (view.leftId === videoId) view.leftId = null;
+        if (view.rightId === videoId) view.rightId = null;
+        await loadVideos(member.id);
+        videoStatus = { text: '영상 1개를 삭제했어요.', error: false };
+      } catch (e) {
+        videoBusy = false;
+        videoConfirmDelId = null;
+        videoStatus = { text: '영상을 삭제하지 못했어요. 잠시 후 다시 시도해 주세요.', error: true };
+      }
+      if (selectedId === member.id && activeTab === 'videos') {
+        const cur = getMember(member.id);
+        if (cur) renderDetail(cur); else render();
+      } else {
+        render();
+      }
+    }
+
+    function renderVideosTab(m) {
+      const videos = videoCache[m.id] || [];
+      const loaded = !!videoLoaded[m.id];
+      const sorted = sortVideosByDate(videos);
+      const cmp = getVideoCompare(m.id);
+      const statusHtml = videoStatus && videoStatus.text
+        ? `<div class="photo-status ${videoStatus.error ? 'error' : ''}" id="videoStatus">${escapeHtml(videoStatus.text)}</div>`
+        : '';
+      const toolbarHtml = `
+        <div class="photo-toolbar">
+          <div>
+            <div class="photo-title"><span>운동 영상 기록</span><span class="eval-count-badge">${videos.length}개</span></div>
+            <div class="photo-hint">이 기기(IndexedDB)에만 저장 · 데이터 백업 파일에는 포함되지 않아요</div>
+          </div>
+          ${videos.length >= 2 ? `<button type="button" class="video-compare-toggle ${cmp.on ? 'active' : ''}" id="videoCompareToggle">${cmp.on ? '나란히 비교 닫기' : '나란히 비교 보기'}</button>` : ''}
+        </div>
+        ${statusHtml}
+      `;
+
+      const draftDate = videoDraft.date || todayStr();
+      const formHtml = `
+        <div class="video-form">
+          <div class="field-box">
+            <div class="field-label">영상 파일</div>
+            <input class="field-input video-file-input" type="file" id="videoFileInput" accept="video/*" />
+            <div class="photo-hint" id="videoFileName" style="margin-top:4px;">${pendingVideoFile ? '선택됨 · ' + escapeHtml(pendingVideoFile.name || '영상') + (pendingVideoFile.size ? ' (' + fmtVideoSize(pendingVideoFile.size) + ')' : '') : '영상 파일을 선택해 주세요 (mp4 · mov 등)'}</div>
+          </div>
+          <div class="grid-2">
+            <div class="field-box">
+              <div class="field-label">라벨</div>
+              <select class="field-input" id="videoLabelSel">
+                ${VIDEO_LABELS.map(l => `<option value="${l}" ${videoDraft.label === l ? 'selected' : ''}>${l}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field-box">
+              <div class="field-label">날짜</div>
+              <input class="field-input" type="date" id="videoDateInput" value="${escapeHtml(draftDate)}" />
+            </div>
+          </div>
+          <div class="field-box">
+            <div class="field-label">짧은 메모</div>
+            <input class="field-input" id="videoNoteInput" placeholder="예: 스쿼트 하강 시 무릎 정렬 확인" value="${escapeHtml(videoDraft.note || '')}" />
+          </div>
+          <div class="video-form-actions">
+            <button type="button" class="photo-add-btn" id="videoAddBtn" ${videoBusy ? 'disabled' : ''}>${videoBusy ? '저장 중…' : '＋ 영상 추가'}</button>
+          </div>
+        </div>
+      `;
+
+      let compareHtml = '';
+      if (videos.length >= 2 && cmp.on) {
+        const pair = resolveVideoComparePair(m.id, videos);
+        const left = pair.left, right = pair.right;
+        const options = (selectedVideoId) => sorted.map(v =>
+          `<option value="${v.id}" ${v.id === selectedVideoId ? 'selected' : ''}>${escapeHtml(videoOptionLabel(v))}</option>`
+        ).join('');
+        const cmpCard = (v, sideLabel) => {
+          const url = videoUrlFor(v);
+          return `
+            <div class="video-cmp-card" data-video-cmp-id="${v.id}">
+              <div class="cap-row">
+                <span class="lbl-badge ${videoLabelClass(v.label)}">${escapeHtml(v.label)}</span>
+                <span class="cap-date">${fmtPhotoDate(v.date)} · ${sideLabel}</span>
+              </div>
+              <video class="video-player" controls playsinline webkit-playsinline preload="metadata" src="${url}" data-video-compare="${v.id}" aria-label="${escapeHtml(v.label)} 영상 (${sideLabel})"></video>
+              <div class="photo-card-meta">${v.note ? escapeHtml(v.note) : '<span style="color:var(--text-muted);">메모 없음</span>'}</div>
+            </div>
+          `;
+        };
+        compareHtml = `
+          <div class="cmp-block video-cmp-block">
+            <div class="cmp-head">
+              <span class="cmp-title">영상 나란히 비교</span>
+              <span class="photo-hint">두 영상을 각각 재생해 움직임을 나란히 비교해 보세요</span>
+            </div>
+            <div class="cmp-pickers">
+              <div class="field-box">
+                <label class="sel-label" for="videoLeftSel">왼쪽</label>
+                <div class="select-wrap"><select class="field-input" id="videoLeftSel">${options(left.id)}</select></div>
+              </div>
+              <div class="field-box">
+                <label class="sel-label" for="videoRightSel">오른쪽</label>
+                <div class="select-wrap"><select class="field-input" id="videoRightSel">${options(right.id)}</select></div>
+              </div>
+            </div>
+            <div class="video-cmp-grid">
+              ${cmpCard(left, '왼쪽')}
+              ${cmpCard(right, '오른쪽')}
+            </div>
+          </div>
+        `;
+      }
+
+      let listHtml = '';
+      if (!loaded) {
+        listHtml = `<div class="photo-empty">저장된 영상을 불러오는 중…</div>`;
+      } else if (videos.length === 0) {
+        listHtml = `
+          <div class="photo-empty">
+            아직 저장된 운동 영상이 없어요.<br/>
+            위에서 <strong>영상 파일</strong>을 고르고 라벨·날짜를 적은 뒤 <strong>＋ 영상 추가</strong>를 눌러 주세요.<br/>
+            영상은 이 기기에만 저장되고 기존 평가·사진 백업 파일에는 포함되지 않아요.
+          </div>
+        `;
+      } else {
+        listHtml = '<div class="video-list">' + sorted.slice().reverse().map(v => {
+          const url = videoUrlFor(v);
+          const sizeText = fmtVideoSize(v.size);
+          return `
+            <div class="photo-card video-card" data-video-id="${v.id}">
+              <div class="video-player-wrap">
+                <video class="video-player" controls playsinline webkit-playsinline preload="metadata" src="${url}" data-video-play="${v.id}" aria-label="${escapeHtml(v.label)} 운동 영상"></video>
+              </div>
+              <div class="cap-row">
+                <span class="lbl-badge ${videoLabelClass(v.label)}">${escapeHtml(v.label)}</span>
+                <span class="cap-date">${fmtPhotoDate(v.date)}</span>
+                ${sizeText ? `<span class="mini-tag">${sizeText}</span>` : ''}
+              </div>
+              <div class="photo-card-meta">${v.note ? escapeHtml(v.note) : '<span style="color:var(--text-muted);">메모 없음</span>'}</div>
+              <div class="photo-card-actions">
+                <button type="button" class="btn-ghost-danger photo-del ${videoConfirmDelId === v.id ? 'confirming' : ''}" data-video-delete="${v.id}" ${videoBusy ? 'disabled' : ''}>${videoConfirmDelId === v.id ? '한 번 더 탭해 삭제' : '영상 삭제'}</button>
+              </div>
+            </div>
+          `;
+        }).join('') + '</div>';
+      }
+
+      return `${toolbarHtml}${formHtml}${compareHtml}${listHtml}`;
+    }
+
+    function bindVideosTab(m, pane) {
+      const fileInput = document.getElementById('videoFileInput');
+      if (fileInput) {
+        fileInput.addEventListener('change', (e) => {
+          const files = (e && e.target && e.target.files) || [];
+          pendingVideoFile = files && files[0] ? files[0] : null;
+          const nameEl = document.getElementById('videoFileName');
+          if (nameEl) {
+            nameEl.textContent = pendingVideoFile
+              ? '선택됨 · ' + (pendingVideoFile.name || '영상') + (pendingVideoFile.size ? ' (' + fmtVideoSize(pendingVideoFile.size) + ')' : '')
+              : '영상 파일을 선택해 주세요 (mp4 · mov 등)';
+          }
+        });
+      }
+      const labelSel = document.getElementById('videoLabelSel');
+      if (labelSel) {
+        labelSel.addEventListener('change', (e) => { videoDraft.label = e.target.value; });
+      }
+      const dateInput = document.getElementById('videoDateInput');
+      if (dateInput) {
+        dateInput.addEventListener('change', (e) => { videoDraft.date = e.target.value; });
+      }
+      const noteInput = document.getElementById('videoNoteInput');
+      if (noteInput) {
+        noteInput.addEventListener('input', (e) => { videoDraft.note = e.target.value; });
+        noteInput.addEventListener('change', (e) => { videoDraft.note = e.target.value; });
+      }
+      const addBtn = document.getElementById('videoAddBtn');
+      if (addBtn) addBtn.addEventListener('click', () => { handleVideoAdd(m); });
+
+      const toggle = document.getElementById('videoCompareToggle');
+      if (toggle) {
+        toggle.addEventListener('click', () => {
+          const view = getVideoCompare(m.id);
+          view.on = !view.on;
+          videoConfirmDelId = null;
+          renderDetail(m);
+        });
+      }
+      const leftSel = document.getElementById('videoLeftSel');
+      if (leftSel) leftSel.addEventListener('change', (e) => {
+        const view = getVideoCompare(m.id);
+        const nextId = e.target.value;
+        if (nextId === view.rightId) view.rightId = view.leftId;   // 같은 영상이면 왼쪽·오른쪽을 맞바꾼다
+        view.leftId = nextId;
+        renderDetail(m);
+      });
+      const rightSel = document.getElementById('videoRightSel');
+      if (rightSel) rightSel.addEventListener('change', (e) => {
+        const view = getVideoCompare(m.id);
+        const nextId = e.target.value;
+        if (nextId === view.leftId) view.leftId = view.rightId;    // 같은 영상이면 왼쪽·오른쪽을 맞바꾼다
+        view.rightId = nextId;
+        renderDetail(m);
+      });
+
+      pane.querySelectorAll('[data-video-delete]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (videoBusy) return;
+          const id = btn.dataset.videoDelete;
+          if (videoConfirmDelId !== id) {
+            videoConfirmDelId = id;
+            renderDetail(m);
+            return;
+          }
+          handleVideoDelete(m, id);
+        });
+      });
+
+      // 영상 목록은 IndexedDB에서 비동기로 읽어온다.
+      if (!videoLoaded[m.id]) ensureVideosLoaded(m.id);
+    }
+
     let currentFilter = 'all';
     let searchQuery = '';
     let selectedId = sessionStorage.getItem('pt_selected_id') || null;
@@ -2609,6 +3180,10 @@
       confirmDeleteId = null;
       photoConfirmDelId = null;
       photoStatus = null;
+      videoConfirmDelId = null;
+      videoStatus = null;
+      pendingVideoFile = null;
+      videoDraft = { label: 'Before', date: '', note: '' };
       if (id) sessionStorage.setItem('pt_selected_id', id);
       else sessionStorage.removeItem('pt_selected_id');
       render();
@@ -3325,6 +3900,8 @@
         `;
       } else if (activeTab === 'photos') {
         tabContent = renderPhotosTab(m);
+      } else if (activeTab === 'videos') {
+        tabContent = renderVideosTab(m);
       }
 
       pane.innerHTML = `
@@ -3346,6 +3923,7 @@
             <button class="sub-tab ${activeTab==='dynamic'?'active':''}" data-tab="dynamic">동적 평가</button>
             <button class="sub-tab ${activeTab==='log'?'active':''}" data-tab="log">10회 일지</button>
             <button class="sub-tab ${activeTab==='photos'?'active':''}" data-tab="photos">사진 비교</button>
+            <button class="sub-tab ${activeTab==='videos'?'active':''}" data-tab="videos">영상 기록</button>
           </div>
 
           ${tabContent}
@@ -3358,7 +3936,10 @@
 
       document.getElementById('subTabs').querySelectorAll('.sub-tab').forEach(btn => {
         btn.addEventListener('click', () => {
-          activeTab = btn.dataset.tab;
+          const nextTab = btn.dataset.tab;
+          if (nextTab !== 'videos') videoStatus = null;
+          videoConfirmDelId = null;
+          activeTab = nextTab;
           sessionStorage.setItem('pt_active_tab', activeTab);
           renderDetail(m);
         });
@@ -3372,9 +3953,24 @@
         }
         const ids = getMemberIds().filter(id => id !== m.id);
         saveMemberIds(ids);
+        const deletedMemberId = m.id;
         localStorage.removeItem(PREFIX + m.id);
         localStorage.removeItem(PHOTO_PREFIX + m.id);
         if (photoView && photoView.memberId === m.id) photoView = null;
+        // 회원 삭제 시 그 회원의 운동 영상(IndexedDB 'videos' 스토어)도 함께 정리한다.
+        if (window.__ptVideoStorage && typeof window.__ptVideoStorage.listVideos === 'function') {
+          window.__ptVideoStorage.listVideos(deletedMemberId).then(list => {
+            (list || []).forEach(v => {
+              revokeVideoUrl(v.id);
+              try { window.__ptVideoStorage.deleteVideo(v.id).catch(() => {}); } catch {}
+            });
+          }).catch(() => {});
+        }
+        delete videoCache[deletedMemberId];
+        delete videoLoaded[deletedMemberId];
+        if (videoCompare && videoCompare.memberId === deletedMemberId) videoCompare = null;
+        videoConfirmDelId = null;
+        videoStatus = null;
         confirmDeleteId = null;
         selectedId = ids[0] || null;
         render();
@@ -3588,6 +4184,9 @@
 
       if (activeTab === 'photos') {
         bindPhotosTab(m, pane);
+      }
+      if (activeTab === 'videos') {
+        bindVideosTab(m, pane);
       }
     }
 
